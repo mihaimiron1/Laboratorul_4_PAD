@@ -85,6 +85,26 @@ Demonstrație round-robin și cache:
 1..4 | % { (Invoke-WebRequest http://localhost:8090/books/search?author=orwell).Headers['X-Instance-Id','X-Cache'] -join ' ' }
 ```
 
+## Cloud (AWS, regiunea eu-north-1)
+
+Toată infrastructura e descrisă în [infra/lab4.yml](infra/lab4.yml) (CloudFormation): DynamoDB cu point-in-time recovery, ElastiCache Serverless (Valkey), ECR, ECS Fargate cu 2 instanțe pentru fiecare microserviciu, Application Load Balancer, API Gateway și rolul IAM prin care GitHub Actions face deploy fără chei salvate.
+
+| Adresă | Ce e |
+|---|---|
+| https://ibm9v1n911.execute-api.eu-north-1.amazonaws.com | gateway (Amazon API Gateway): `/books`, `/authors` |
+| http://lab4-alb-1777450584.eu-north-1.elb.amazonaws.com:8001 | Books, adresa proprie |
+| http://lab4-alb-1777450584.eu-north-1.elb.amazonaws.com:8002 | Authors, adresa proprie |
+
+```powershell
+./infra/deploy.ps1 -PushImages -DesiredCount 2   # creează/actualizează totul și urcă imaginile
+./infra/deploy.ps1 -DesiredCount 0               # oprește containerele (datele rămân), ca să nu consume credit
+./infra/deploy.ps1 -DesiredCount 2               # le pornește din nou
+```
+
+Cu `-DesiredCount 0`, Load Balancer-ul și cache-ul se plătesc în continuare, cam 0,8 $ pe zi. Pentru ștergerea completă, inclusiv a datelor: `aws cloudformation delete-stack --stack-name lab4 --region eu-north-1`.
+
+**CD:** după ce testele trec pe `main`, GitHub Actions urcă imaginea nouă în ECR și pornește noile containere în ECS. Trebuie setate variabilele repo-ului `AWS_ROLE_ARN` (outputul `GitHubRoleArn`) și `AWS_REGION` = `eu-north-1`.
+
 ## Teste
 
 ```powershell

@@ -1,0 +1,446 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >
+  Lab 4 PAD - Books and Authors microservices on ECS Fargate behind an Application Load Balancer
+  (round-robin), Amazon API Gateway as the gateway, DynamoDB tables with point-in-time recovery,
+  ElastiCache Serverless (Valkey) as shared cache, and a GitHub Actions deploy role (OIDC).
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetIds:
+    Type: List<AWS::EC2::Subnet::Id>
+    Description: Public subnets in different availability zones.
+  DesiredCount:
+    Type: Number
+    Default: 0
+    Description: Running instances per microservice (0 until the images exist in ECR).
+  GitHubRepo:
+    Type: String
+    Default: mihaimiron1/Laboratorul_4_PAD
+
+Resources:
+  # ---------------------------------------------------------------- network access
+  AlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: lab4 load balancer - public HTTP
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 8001, ToPort: 8002, CidrIp: 0.0.0.0/0 }
+
+  ServiceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: lab4 containers - only from the load balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, SourceSecurityGroupId: !Ref AlbSecurityGroup }
+
+  CacheSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: lab4 cache - only from the containers
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 6379, ToPort: 6380, SourceSecurityGroupId: !Ref ServiceSecurityGroup }
+
+  # ---------------------------------------------------------------- data
+  BooksTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: lab4-books
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: Id, AttributeType: S }]
+      KeySchema: [{ AttributeName: Id, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+
+  AuthorsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: lab4-authors
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{ AttributeName: Id, AttributeType: S }]
+      KeySchema: [{ AttributeName: Id, KeyType: HASH }]
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true }
+
+  Cache:
+    Type: AWS::ElastiCache::ServerlessCache
+    Properties:
+      ServerlessCacheName: lab4-cache
+      Engine: valkey
+      MajorEngineVersion: "8"
+      SubnetIds: !Ref SubnetIds
+      SecurityGroupIds: [!Ref CacheSecurityGroup]
+      CacheUsageLimits: # upper limits only, to cap the cost (no reserved minimum)
+        DataStorage: { Maximum: 1, Unit: GB }
+        ECPUPerSecond: { Maximum: 5000 }
+
+  # ---------------------------------------------------------------- images
+  BooksRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: lab4/books-api
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"keep last 10","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}'
+
+  AuthorsRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: lab4/authors-api
+      EmptyOnDelete: true
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"keep last 10","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":10},"action":{"type":"expire"}}]}'
+
+  # ---------------------------------------------------------------- containers
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: lab4
+
+  LogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /lab4
+      RetentionInDays: 7
+
+  ExecutionRole: # used by ECS to pull images and write logs
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: sts:AssumeRole }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+
+  TaskRole: # used by our code: access only to the two tables
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - { Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: sts:AssumeRole }
+      Policies:
+        - PolicyName: dynamodb-tables
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Scan
+                  - dynamodb:Query
+                  - dynamodb:DescribeTable
+                Resource: [!GetAtt BooksTable.Arn, !GetAtt AuthorsTable.Arn]
+
+  # ---------------------------------------------------------------- load balancer (round-robin)
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: lab4-alb
+      Scheme: internet-facing
+      Type: application
+      Subnets: !Ref SubnetIds
+      SecurityGroups: [!Ref AlbSecurityGroup]
+
+  BooksTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: lab4-books
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 8080
+      TargetType: ip
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - { Key: load_balancing.algorithm.type, Value: round_robin }
+        - { Key: deregistration_delay.timeout_seconds, Value: "10" }
+
+  AuthorsTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: lab4-authors
+      VpcId: !Ref VpcId
+      Protocol: HTTP
+      Port: 8080
+      TargetType: ip
+      HealthCheckPath: /health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      TargetGroupAttributes:
+        - { Key: load_balancing.algorithm.type, Value: round_robin }
+        - { Key: deregistration_delay.timeout_seconds, Value: "10" }
+
+  # Port 80: both services, routed by path (the gateway forwards here).
+  MainListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: fixed-response
+          FixedResponseConfig: { StatusCode: "404", ContentType: text/plain, MessageBody: "Use /books or /authors" }
+
+  BooksRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref MainListener
+      Priority: 10
+      Conditions: [{ Field: path-pattern, Values: [/books, /books/*] }]
+      Actions: [{ Type: forward, TargetGroupArn: !Ref BooksTargetGroup }]
+
+  AuthorsRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Properties:
+      ListenerArn: !Ref MainListener
+      Priority: 20
+      Conditions: [{ Field: path-pattern, Values: [/authors, /authors/*] }]
+      Actions: [{ Type: forward, TargetGroupArn: !Ref AuthorsTargetGroup }]
+
+  # Ports 8001 / 8002: each microservice at its own address.
+  BooksListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 8001
+      Protocol: HTTP
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref BooksTargetGroup }]
+
+  AuthorsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 8002
+      Protocol: HTTP
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref AuthorsTargetGroup }]
+
+  # ---------------------------------------------------------------- microservices
+  BooksTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: lab4-books
+      Cpu: "256"
+      Memory: "512"
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: books
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/lab4/books-api:latest"
+          PortMappings: [{ ContainerPort: 8080 }]
+          Environment:
+            - { Name: AWS_REGION, Value: !Ref AWS::Region }
+            - { Name: Dynamo__BooksTable, Value: !Ref BooksTable }
+            - { Name: Cache__ConnectionString, Value: !Sub "${Cache.Endpoint.Address}:${Cache.Endpoint.Port},ssl=true,abortConnect=false" }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: books
+
+  AuthorsTaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: lab4-authors
+      Cpu: "256"
+      Memory: "512"
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      RuntimePlatform: { OperatingSystemFamily: LINUX, CpuArchitecture: X86_64 }
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ContainerDefinitions:
+        - Name: authors
+          Image: !Sub "${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/lab4/authors-api:latest"
+          PortMappings: [{ ContainerPort: 8080 }]
+          Environment:
+            - { Name: AWS_REGION, Value: !Ref AWS::Region }
+            - { Name: Dynamo__AuthorsTable, Value: !Ref AuthorsTable }
+            - { Name: Cache__ConnectionString, Value: !Sub "${Cache.Endpoint.Address}:${Cache.Endpoint.Port},ssl=true,abortConnect=false" }
+            - { Name: Services__BooksUrl, Value: !Sub "http://${LoadBalancer.DNSName}:8001/" }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref LogGroup
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: authors
+
+  BooksService:
+    Type: AWS::ECS::Service
+    DependsOn: [BooksRule, BooksListener]
+    Properties:
+      ServiceName: books
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      TaskDefinition: !Ref BooksTaskDefinition
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 50
+        MaximumPercent: 200
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED # public subnets, no NAT gateway needed
+          Subnets: !Ref SubnetIds
+          SecurityGroups: [!Ref ServiceSecurityGroup]
+      LoadBalancers:
+        - { ContainerName: books, ContainerPort: 8080, TargetGroupArn: !Ref BooksTargetGroup }
+
+  AuthorsService:
+    Type: AWS::ECS::Service
+    DependsOn: [AuthorsRule, AuthorsListener]
+    Properties:
+      ServiceName: authors
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      DesiredCount: !Ref DesiredCount
+      TaskDefinition: !Ref AuthorsTaskDefinition
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 50
+        MaximumPercent: 200
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: !Ref SubnetIds
+          SecurityGroups: [!Ref ServiceSecurityGroup]
+      LoadBalancers:
+        - { ContainerName: authors, ContainerPort: 8080, TargetGroupArn: !Ref AuthorsTargetGroup }
+
+  # ---------------------------------------------------------------- gateway (Amazon API Gateway)
+  HttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: lab4-gateway
+      ProtocolType: HTTP
+
+  HttpApiStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref HttpApi
+      StageName: $default
+      AutoDeploy: true
+
+  BooksIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Sub "http://${LoadBalancer.DNSName}/books"
+      PayloadFormatVersion: "1.0"
+
+  BooksProxyIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Sub "http://${LoadBalancer.DNSName}/books/{proxy}"
+      PayloadFormatVersion: "1.0"
+
+  AuthorsIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Sub "http://${LoadBalancer.DNSName}/authors"
+      PayloadFormatVersion: "1.0"
+
+  AuthorsProxyIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Sub "http://${LoadBalancer.DNSName}/authors/{proxy}"
+      PayloadFormatVersion: "1.0"
+
+  BooksRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: "ANY /books", Target: !Sub "integrations/${BooksIntegration}" }
+
+  BooksProxyRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: "ANY /books/{proxy+}", Target: !Sub "integrations/${BooksProxyIntegration}" }
+
+  AuthorsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: "ANY /authors", Target: !Sub "integrations/${AuthorsIntegration}" }
+
+  AuthorsProxyRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties: { ApiId: !Ref HttpApi, RouteKey: "ANY /authors/{proxy+}", Target: !Sub "integrations/${AuthorsProxyIntegration}" }
+
+  # ---------------------------------------------------------------- CI/CD: GitHub Actions -> AWS without stored keys
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList:
+        - 6938fd4d98bab03faadb97b34396831e3780aea1
+        - 1c58a3a8518e8759bf075b76b750d4f2df264fcd
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: lab4-github-deploy
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubOidcProvider }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals: { "token.actions.githubusercontent.com:aud": sts.amazonaws.com }
+              StringLike: { "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:ref:refs/heads/main" }
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - { Effect: Allow, Action: ecr:GetAuthorizationToken, Resource: "*" }
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                Resource: [!GetAtt BooksRepository.Arn, !GetAtt AuthorsRepository.Arn]
+              - Effect: Allow
+                Action: [ecs:UpdateService, ecs:DescribeServices]
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:service/lab4/*"
+
+Outputs:
+  GatewayUrl:
+    Description: Amazon API Gateway - one address for both services
+    Value: !GetAtt HttpApi.ApiEndpoint
+  LoadBalancerUrl:
+    Description: Application Load Balancer, routed by path
+    Value: !Sub "http://${LoadBalancer.DNSName}"
+  BooksUrl:
+    Description: Books microservice own address
+    Value: !Sub "http://${LoadBalancer.DNSName}:8001"
+  AuthorsUrl:
+    Description: Authors microservice own address
+    Value: !Sub "http://${LoadBalancer.DNSName}:8002"
+  GitHubRoleArn:
+    Description: Role assumed by GitHub Actions (set as repository variable AWS_ROLE_ARN)
+    Value: !GetAtt GitHubDeployRole.Arn
