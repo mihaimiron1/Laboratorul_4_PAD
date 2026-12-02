@@ -17,6 +17,10 @@ Parameters:
   GitHubRepo:
     Type: String
     Default: mihaimiron1/Laboratorul_4_PAD
+  GitHubRepoWithIds:
+    Type: String
+    Default: mihaimiron1@98386090/Laboratorul_4_PAD@1481324203
+    Description: Owner and repository with their numeric ids, as GitHub now writes them in the OIDC token.
 
 Resources:
   # ---------------------------------------------------------------- network access
@@ -408,7 +412,12 @@ Resources:
             Action: sts:AssumeRoleWithWebIdentity
             Condition:
               StringEquals: { "token.actions.githubusercontent.com:aud": sts.amazonaws.com }
-              StringLike: { "token.actions.githubusercontent.com:sub": !Sub "repo:${GitHubRepo}:ref:refs/heads/main" }
+              # Only the main branch of this repository. GitHub writes the subject either as
+              # "repo:owner/name:..." or, newer, "repo:owner@id/name@id:...".
+              StringLike:
+                "token.actions.githubusercontent.com:sub":
+                  - !Sub "repo:${GitHubRepo}:ref:refs/heads/main"
+                  - !Sub "repo:${GitHubRepoWithIds}:ref:refs/heads/main"
       Policies:
         - PolicyName: deploy
           PolicyDocument:
