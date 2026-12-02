@@ -1,0 +1,93 @@
+# CI/CD for the Books microservice.
+#   CI: on every push / pull request that touches Books -> build, 5 unit tests, 5 integration tests.
+#   CD: only on main, only if every test passed -> build the Docker image and deploy it to AWS.
+name: Books service
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/Books.Api/**"
+      - "src/Lab4.Common/**"
+      - "tests/**"
+      - ".github/workflows/books.yml"
+  pull_request:
+    paths:
+      - "src/Books.Api/**"
+      - "src/Lab4.Common/**"
+      - "tests/**"
+      - ".github/workflows/books.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # lets the deploy job log in to AWS with OIDC, without stored keys
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -c Release
+
+      - name: Unit tests (5)
+        run: >
+          dotnet test tests/Books.UnitTests --no-build -c Release
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=unit.trx"
+          --results-directory test-results
+
+      # Testcontainers starts DynamoDB Local and Valkey in Docker on the runner.
+      - name: Integration tests (5)
+        run: >
+          dotnet test tests/Books.IntegrationTests --no-build -c Release
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=integration.trx"
+          --results-directory test-results
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: books-test-results
+          path: test-results
+
+  deploy:
+    name: Deploy to AWS
+    needs: test # runs only when every test passed
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    env:
+      ECS_CLUSTER: lab4
+      ECS_SERVICE: books
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/lab4/books-api
+        run: |
+          docker build -f src/Books.Api/Dockerfile -t "$IMAGE:${{ github.sha }}" -t "$IMAGE:latest" .
+          docker push "$IMAGE:${{ github.sha }}"
+          docker push "$IMAGE:latest"
+
+      - name: Roll out new version on ECS
+        run: |
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --force-new-deployment > /dev/null
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"

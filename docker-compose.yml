@@ -1,0 +1,46 @@
+# Local copy of the cloud setup:
+#   gateway (nginx)  -> round-robin over 2 Books + 2 Authors instances
+#   DynamoDB Local   -> stands in for Amazon DynamoDB
+#   Valkey           -> stands in for Amazon ElastiCache (Valkey)
+#
+#   docker compose up --build
+#   gateway: http://localhost:8090   books: http://localhost:5001   authors: http://localhost:5002
+
+x-service-env: &service-env
+  Dynamo__ServiceUrl: http://dynamodb:8000
+  Dynamo__CreateTableIfMissing: "true"
+  Cache__ConnectionString: cache:6379
+
+services:
+  dynamodb:
+    image: amazon/dynamodb-local:2.6.1
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-inMemory"]
+    ports: ["8000:8000"]
+
+  cache:
+    image: valkey/valkey:8.1-alpine
+    ports: ["6379:6379"]
+
+  books-1: &books
+    build: { context: ., dockerfile: src/Books.Api/Dockerfile }
+    environment: { <<: *service-env, INSTANCE_ID: books-1 }
+    depends_on: [dynamodb, cache]
+
+  books-2:
+    <<: *books
+    environment: { <<: *service-env, INSTANCE_ID: books-2 }
+
+  authors-1: &authors
+    build: { context: ., dockerfile: src/Authors.Api/Dockerfile }
+    environment: { <<: *service-env, INSTANCE_ID: authors-1, Services__BooksUrl: "http://gateway:8080/" }
+    depends_on: [dynamodb, cache]
+
+  authors-2:
+    <<: *authors
+    environment: { <<: *service-env, INSTANCE_ID: authors-2, Services__BooksUrl: "http://gateway:8080/" }
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes: ["./local/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    ports: ["8090:8080", "5001:5001", "5002:5002"]
+    depends_on: [books-1, books-2, authors-1, authors-2]
