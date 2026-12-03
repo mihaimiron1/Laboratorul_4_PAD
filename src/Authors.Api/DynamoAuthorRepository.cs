@@ -4,7 +4,7 @@ using Amazon.DynamoDBv2.Model;
 namespace Authors.Api;
 
 /// <summary>Authors table in DynamoDB. Partition key: Id.</summary>
-public sealed class AuthorRepository(IAmazonDynamoDB dynamo, string tableName)
+public sealed class DynamoAuthorRepository(IAmazonDynamoDB dynamo, string tableName) : IAuthorRepository
 {
     public async Task<Author?> GetAsync(string id, CancellationToken ct = default)
     {

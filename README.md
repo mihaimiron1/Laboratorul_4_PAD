@@ -6,7 +6,7 @@ Două microservicii .NET 10 (**Books** și **Authors**), fiecare cu adresa lui, 
 
 ```
                  ┌──────────── GitHub Actions (CI/CD) ────────────┐
- push ──► build ─► 5 unit tests ─► 5 integration tests ─► (doar dacă trec) deploy
+ push ──► build ─► 5 unit tests ─► 5 integration tests ─► (doar dacă trec) deploy   (câte un pipeline per serviciu)
                                                                    │
  MCP server (local, Python) ──HTTP──► Gateway (API Gateway în AWS / nginx local)
                                          │  round-robin
@@ -32,10 +32,12 @@ Două microservicii .NET 10 (**Books** și **Authors**), fiecare cu adresa lui, 
 src/Lab4.Common        cod comun: DynamoDB, cache, X-Instance-Id, /health, /instance
 src/Books.Api          microserviciul Books
 src/Authors.Api        microserviciul Authors (apelează Books pentru /authors/{id}/books)
-tests/Books.UnitTests         5 teste unit (fără Docker)
-tests/Books.IntegrationTests  5 teste de integrare (DynamoDB Local + Valkey în Docker)
+tests/Books.UnitTests         5 teste unit pentru Books (fără Docker)
+tests/Books.IntegrationTests  5 teste de integrare pentru Books (DynamoDB Local + Valkey în Docker)
+tests/Authors.UnitTests       5 teste unit pentru Authors
+tests/Authors.IntegrationTests 5 teste de integrare pentru Authors
 local/nginx.conf       gateway + load balancer local
-infra/                 infrastructura AWS (CloudFormation) + scriptul de deploy
+infra/                 infrastructura AWS (CloudFormation), scriptul de deploy și demo-ul de cădere a unei instanțe
 mcp/                   serverul MCP (Python, 12 unelte), vezi mcp/README.md
 data/                  datele de test (CSV) și scriptul care le încarcă prin API (pandas)
 .github/workflows/     un pipeline pentru fiecare microserviciu
@@ -105,6 +107,25 @@ Toată infrastructura e descrisă în [infra/lab4.yml](infra/lab4.yml) (CloudFor
 ```
 
 Cu `-DesiredCount 0`, Load Balancer-ul și cache-ul se plătesc în continuare, cam 0,8 $ pe zi. Pentru ștergerea completă, inclusiv a datelor: `aws cloudformation delete-stack --stack-name lab4 --region eu-north-1`.
+
+### Demonstrație: cade o instanță
+
+```powershell
+./infra/failover-demo.ps1                  # Books (sau -Service authors)
+```
+
+Scriptul trimite o cerere la 2 secunde la adresa proprie a serviciului (`:8001`) și afișează instanța care a răspuns. După câteva cereri oprește unul dintre containere cu `aws ecs stop-task`, ca și cum ar fi căzut. Rezultatul unei rulări reale:
+
+| Moment | Ce se vede |
+|---|---|
+| înainte | cele 2 instanțe răspund pe rând (round-robin) |
+| 0–14 s după oprire | containerul oprit mai răspunde câteva secunde: se închide ordonat, iar load balancer-ul îl scoate din rotație (*draining*) |
+| 14–50 s | răspunde doar instanța rămasă; **nicio cerere nu a eșuat** |
+| ~50 s | ECS vede că serviciul are mai puține containere decât trebuie (`DesiredCount`), pornește unul nou, iar după health check (`/health`) acesta primește și el cereri |
+
+Pentru bazele de date, același lucru îl face DynamoDB intern: fiecare partiție are 3 copii în zone diferite, iar dacă liderul cade, celelalte copii aleg altul (Paxos), fără intervenția noastră.
+
+Fără AWS CLI, aceeași demonstrație se face din consolă: ECS → cluster `lab4` → serviciul `books` → Tasks → selectezi un task → **Stop**.
 
 **CD:** după ce testele trec pe `main`, GitHub Actions urcă imaginea nouă în ECR și pornește noile containere în ECS. Trebuie setate variabilele repo-ului `AWS_ROLE_ARN` (outputul `GitHubRoleArn`) și `AWS_REGION` = `eu-north-1`.
 

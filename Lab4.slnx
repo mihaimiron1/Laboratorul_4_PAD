@@ -5,6 +5,8 @@
     <Project Path="src/Lab4.Common/Lab4.Common.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Authors.IntegrationTests/Authors.IntegrationTests.csproj" />
+    <Project Path="tests/Authors.UnitTests/Authors.UnitTests.csproj" />
     <Project Path="tests/Books.IntegrationTests/Books.IntegrationTests.csproj" />
     <Project Path="tests/Books.UnitTests/Books.UnitTests.csproj" />
   </Folder>

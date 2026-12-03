@@ -9,13 +9,13 @@ on:
     paths:
       - "src/Books.Api/**"
       - "src/Lab4.Common/**"
-      - "tests/**"
+      - "tests/Books.*/**"
       - ".github/workflows/books.yml"
   pull_request:
     paths:
       - "src/Books.Api/**"
       - "src/Lab4.Common/**"
-      - "tests/**"
+      - "tests/Books.*/**"
       - ".github/workflows/books.yml"
   workflow_dispatch:
 

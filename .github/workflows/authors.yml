@@ -1,4 +1,6 @@
 # CI/CD for the Authors microservice (separate pipeline, separate deploy).
+#   CI: on every push / pull request that touches Authors -> build, 5 unit tests, 5 integration tests.
+#   CD: only on main, only if every test passed -> build the Docker image and deploy it to AWS.
 name: Authors service
 
 on:
@@ -7,11 +9,13 @@ on:
     paths:
       - "src/Authors.Api/**"
       - "src/Lab4.Common/**"
+      - "tests/Authors.*/**"
       - ".github/workflows/authors.yml"
   pull_request:
     paths:
       - "src/Authors.Api/**"
       - "src/Lab4.Common/**"
+      - "tests/Authors.*/**"
       - ".github/workflows/authors.yml"
   workflow_dispatch:
 
@@ -20,8 +24,8 @@ permissions:
   id-token: write
 
 jobs:
-  build:
-    name: Build
+  test:
+    name: Build and test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -30,12 +34,35 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
+      - name: Restore
+        run: dotnet restore
+
       - name: Build
-        run: dotnet build src/Authors.Api -c Release
+        run: dotnet build --no-restore -c Release
+
+      - name: Unit tests (5)
+        run: >
+          dotnet test tests/Authors.UnitTests --no-build -c Release
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=unit.trx"
+          --results-directory test-results
+
+      # Testcontainers starts DynamoDB Local and Valkey in Docker on the runner.
+      - name: Integration tests (5)
+        run: >
+          dotnet test tests/Authors.IntegrationTests --no-build -c Release
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=integration.trx"
+          --results-directory test-results
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: authors-test-results
+          path: test-results
 
   deploy:
     name: Deploy to AWS
-    needs: build
+    needs: test # runs only when every test passed
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_ROLE_ARN != ''
     runs-on: ubuntu-latest
     env:

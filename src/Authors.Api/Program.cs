@@ -6,11 +6,14 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddLab4Defaults("authors");
 
 var tableName = builder.Configuration["Dynamo:AuthorsTable"] ?? "Authors";
-builder.Services.AddSingleton(sp => new AuthorRepository(sp.GetRequiredService<IAmazonDynamoDB>(), tableName));
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IAuthorRepository>(sp =>
+    new DynamoAuthorRepository(sp.GetRequiredService<IAmazonDynamoDB>(), tableName));
+builder.Services.AddScoped<AuthorService>();
 
 // Address of the Books service (through the gateway or load balancer).
 var booksUrl = builder.Configuration["Services:BooksUrl"] ?? "http://localhost:5001/";
-builder.Services.AddHttpClient("books", c => c.BaseAddress = new Uri(booksUrl.TrimEnd('/') + "/"));
+builder.Services.AddHttpClient<IBooksClient, BooksClient>(c => c.BaseAddress = new Uri(booksUrl.TrimEnd('/') + "/"));
 
 var app = builder.Build();
 
@@ -20,3 +23,6 @@ if (app.Configuration.GetValue<bool>("Dynamo:CreateTableIfMissing"))
 app.UseLab4Defaults();
 app.MapAuthorEndpoints();
 app.Run();
+
+/// <summary>Visible to the integration tests (WebApplicationFactory).</summary>
+public partial class Program;
