@@ -107,6 +107,23 @@ Cu `-DesiredCount 0`, Load Balancer-ul și cache-ul se plătesc în continuare, 
 
 **CD:** după ce testele trec pe `main`, GitHub Actions urcă imaginea nouă în ECR și pornește noile containere în ECS. Trebuie setate variabilele repo-ului `AWS_ROLE_ARN` (outputul `GitHubRoleArn`) și `AWS_REGION` = `eu-north-1`.
 
+## Prezentarea de pe alt calculator
+
+Pentru demonstrația MCP, aplicația rulează deja în AWS. Pe calculatorul de prezentare trebuie doar:
+
+1. Git, [uv](https://docs.astral.sh/uv/) (`winget install astral-sh.uv`) și Claude Desktop.
+2. Clonezi repo-ul și înregistrezi serverul MCP:
+   ```powershell
+   git clone https://github.com/mihaimiron1/Laboratorul_4_PAD
+   cd Laboratorul_4_PAD
+   ./mcp/register-claude.ps1
+   ```
+   Dacă Windows refuză să ruleze scriptul („running scripts is disabled”), folosește:
+   `powershell -ExecutionPolicy Bypass -File .\mcp\register-claude.ps1`
+3. Repornești Claude Desktop.
+
+Înainte de prezentare, de pe calculatorul cu acces la AWS, pornește containerele: `./infra/deploy.ps1 -DesiredCount 2`. Pentru testele locale (`dotnet test`) și pentru `docker compose`, mai trebuie instalate .NET SDK 10 și Docker Desktop.
+
 ## Teste
 
 ```powershell

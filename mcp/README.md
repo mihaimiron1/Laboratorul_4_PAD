@@ -67,21 +67,21 @@ Containerele din AWS trebuie să fie pornite: `./infra/deploy.ps1 -DesiredCount 
 
 ## Pașii următori
 
-### 1. Conectarea la Claude Desktop
-În Claude Desktop: **Settings → Developer → Edit Config**, apoi adaugă în `claude_desktop_config.json`:
+### 1. Conectarea la Claude Desktop (pe orice calculator)
+Claude Desktop pornește singur serverele MCP locale. Le găsește în lista `mcpServers` din fișierul lui de configurare, `claude_desktop_config.json`. Lista conține căi absolute, care diferă de la un calculator la altul, așa că nu sunt scrise în cod. Le scrie scriptul, pe calculatorul pe care rulează:
 
-```json
-{
-  "mcpServers": {
-    "library": {
-      "command": "C:\\Users\\mihai\\AppData\\Roaming\\Python\\Python314\\Scripts\\uv.exe",
-      "args": ["--directory", "D:\\Lab4pad\\Laboratorul_4_PAD\\mcp", "run", "server.py"]
-    }
-  }
-}
+```powershell
+./mcp/register-claude.ps1
 ```
 
-Repornește Claude Desktop. Serverul `library` apare în lista de conectori, împreună cu uneltele lui.
+Ce face scriptul:
+- găsește `uv` și folderul `mcp/` al repo-ului clonat;
+- pregătește mediul Python, ca primul start din Claude Desktop să fie rapid;
+- adaugă intrarea `library` în configurația Claude Desktop, păstrând celelalte setări și salvând un backup `.bak`.
+
+Apoi închide complet Claude Desktop, inclusiv din iconița de lângă ceas, și deschide-l din nou. Serverul `library` apare la conectori, cu cele 12 unelte.
+
+Opțional, pentru varianta locală (docker compose): `./mcp/register-claude.ps1 -ApiUrl http://localhost:8090`.
 
 ### 2. Evaluarea (1 h)
 Fă un tabel cu ~10 întrebări reale și rulează-le în Claude Desktop:
