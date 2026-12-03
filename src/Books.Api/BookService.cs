@@ -82,7 +82,7 @@ public sealed class BookService(IBookRepository repository, JsonCache cache, Tim
         if (string.IsNullOrWhiteSpace(request.Author))
             errors["author"] = ["Author is required."];
 
-        if (request.Year < 1 || request.Year > currentYear + 1)
+        if (request.Year < 1 || request.Year > currentYear )
             errors["year"] = [$"Year must be between 1 and {currentYear}."];
 
         if (errors.Count > 0)
