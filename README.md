@@ -37,6 +37,7 @@ tests/Books.IntegrationTests  5 teste de integrare (DynamoDB Local + Valkey în 
 local/nginx.conf       gateway + load balancer local
 infra/                 infrastructura AWS (CloudFormation) + scriptul de deploy
 mcp/                   serverul MCP (Python, 12 unelte), vezi mcp/README.md
+data/                  datele de test (CSV) și scriptul care le încarcă prin API (pandas)
 .github/workflows/     un pipeline pentru fiecare microserviciu
 TESTS.md               ce verifică fiecare test și ce schimbare îl face să pice
 ```
@@ -106,6 +107,20 @@ Toată infrastructura e descrisă în [infra/lab4.yml](infra/lab4.yml) (CloudFor
 Cu `-DesiredCount 0`, Load Balancer-ul și cache-ul se plătesc în continuare, cam 0,8 $ pe zi. Pentru ștergerea completă, inclusiv a datelor: `aws cloudformation delete-stack --stack-name lab4 --region eu-north-1`.
 
 **CD:** după ce testele trec pe `main`, GitHub Actions urcă imaginea nouă în ECR și pornește noile containere în ECS. Trebuie setate variabilele repo-ului `AWS_ROLE_ARN` (outputul `GitHubRoleArn`) și `AWS_REGION` = `eu-north-1`.
+
+## Datele de test
+
+[data/books.csv](data/books.csv) (93 de cărți) și [data/authors.csv](data/authors.csv) (35 de autori) se încarcă cu [data/seed.py](data/seed.py):
+
+```powershell
+uv run data/seed.py --dry-run                         # arată doar ce ar adăuga
+uv run data/seed.py                                   # încarcă în API-ul din AWS
+uv run data/seed.py --api-url http://localhost:8090   # sau în varianta locală
+```
+
+Scriptul citește fișierele cu pandas și curăță datele: elimină rândurile fără titlu, autor sau an, cele cu anul în viitor și dublurile. Apoi compară datele cu ce există deja în API și trimite doar ce lipsește, prin `POST /books` și `POST /authors`. Datele trec astfel prin validarea serviciului și invalidează cache-ul, ca orice scriere reală. Poate fi rulat de mai multe ori fără să creeze dubluri.
+
+Frank Herbert e în lista de autori, dar fără cărți, pentru demonstrația de adăugare: „Adaugă cartea Dune de Frank Herbert, 1965”.
 
 ## Prezentarea de pe alt calculator
 
