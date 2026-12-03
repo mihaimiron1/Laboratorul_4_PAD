@@ -25,6 +25,7 @@ services:
     build: { context: ., dockerfile: src/Books.Api/Dockerfile }
     environment: { <<: *service-env, INSTANCE_ID: books-1 }
     depends_on: [dynamodb, cache]
+    restart: on-failure # DynamoDB Local needs a few seconds to start; until then the service exits and is restarted
 
   books-2:
     <<: *books
@@ -34,6 +35,7 @@ services:
     build: { context: ., dockerfile: src/Authors.Api/Dockerfile }
     environment: { <<: *service-env, INSTANCE_ID: authors-1, Services__BooksUrl: "http://gateway:8080/" }
     depends_on: [dynamodb, cache]
+    restart: on-failure
 
   authors-2:
     <<: *authors
