@@ -35,6 +35,8 @@ src/Authors.Api        microserviciul Authors (apelează Books pentru /authors/{
 tests/Books.UnitTests         5 teste unit (fără Docker)
 tests/Books.IntegrationTests  5 teste de integrare (DynamoDB Local + Valkey în Docker)
 local/nginx.conf       gateway + load balancer local
+infra/                 infrastructura AWS (CloudFormation) + scriptul de deploy
+mcp/                   serverul MCP (Python, 12 unelte), vezi mcp/README.md
 .github/workflows/     un pipeline pentru fiecare microserviciu
 TESTS.md               ce verifică fiecare test și ce schimbare îl face să pice
 ```
