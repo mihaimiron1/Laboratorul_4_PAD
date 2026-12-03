@@ -83,14 +83,5 @@ Apoi închide complet Claude Desktop, inclusiv din iconița de lângă ceas, și
 
 Opțional, pentru varianta locală (docker compose): `./mcp/register-claude.ps1 -ApiUrl http://localhost:8090`.
 
-### 2. Evaluarea (1 h)
-Fă un tabel cu ~10 întrebări reale și rulează-le în Claude Desktop:
-
-| # | Întrebarea | Unealta corectă | Răspunsul așteptat | Unealta aleasă de agent | OK? |
-|---|---|---|---|---|---|
-| 1 | Ce cărți a scris Orwell? | search_books(author) | Animal Farm, 1984 | | |
-| 2 | Ce cărți au apărut în 1949? | search_books(year) | 1984 | | |
-| 3 | Adaugă cartea „Dune” de Frank Herbert, 1965 | create_book | carte nouă cu id | | |
-| … | | | | | |
-
-Unde agentul greșește, rescrie descrierea și rulează din nou. Notează scorul înainte și după. Tabelul e și scenariul pentru demonstrația la profesor.
+### 2. Evaluarea
+[EVALUARE.md](EVALUARE.md) are 13 întrebări pentru Claude Desktop, fiecare cu unealta corectă și răspunsul așteptat, luat din datele încărcate. Rulezi întrebările și notezi unealta aleasă de agent. Unde greșește, îmbunătățești descrierea din `server.py` și rulezi din nou. Fișierul conține și scenariul pentru prezentare.
